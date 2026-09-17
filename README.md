@@ -110,6 +110,8 @@ wezterm start --cwd C:\path\to\your\project
 
 ## Keybindings
 
+`Ctrl+a` is the **leader prefix with a 3-second timeout** — press it, then the action key within 3 seconds.
+
 | Shortcut | Action |
 |----------|--------|
 | `Ctrl+a` (Leader) | Leader prefix for all bindings below |
@@ -129,6 +131,37 @@ wezterm start --cwd C:\path\to\your\project
 
 ---
 
+## Appearance & Tab Titles
+
+### Theme & Font
+
+| Setting | Value |
+|---------|-------|
+| Color scheme | `Monokai Pro (Gogh)` |
+| Pane border color | Overridden to cyan `#008b8b` |
+| Font | Cascadia Code (with `calt`/`liga` ligatures) → Consolas fallback |
+| Font size | 11.0 |
+| Cursor | Blinking bar, 500 ms blink rate |
+| Tab bar | Plain style at the **bottom** of the window (`use_fancy_tab_bar = false`, `tab_bar_at_bottom = true`) |
+| Renderer | `WebGpu` front end, 60 fps animation, 120 fps cap |
+| Scrollback | 20,000 lines |
+| Inactive panes | Dimmed (`saturation 0.8`, `brightness 0.7`) |
+| Window | Resizable decorations, no close confirmation, 4px padding |
+
+### Process-Aware Tab Titles
+
+Tab titles are computed live from the foreground process — you can tell which AI agent a tab is running at a glance:
+
+| Label | Detected When |
+|-------|---------------|
+| `Claude` | Process or title contains `claude` |
+| `Copilot` | Process or title contains `copilot` |
+| `WSL` | Process is `wsl`/`bash`, or title contains `Ubuntu` |
+| `Terminal` | Process is `pwsh`/`powershell` |
+| *(fallback)* | Raw pane title |
+
+---
+
 ## Architecture
 
 ### Credential Mounting
@@ -144,7 +177,13 @@ The `sandbox.ps1` script securely mounts the following from the host into the co
 | `%USERPROFILE%\.agents\skills\` | `/home/dev/.agents/skills/` | Claude skills (read-only) |
 | Project folder | `/workspace/` | Working directory |
 
-The `GH_TOKEN` environment variable is passed directly via `docker run -e` for GitHub API access.
+Notes on the mounting logic (from `sandbox.ps1`):
+
+- **Mounts are conditional** — each path is mounted only if it exists on the host (`Test-Path`). Missing credential dirs don't fail the run; they're simply skipped.
+- **`GH_CONFIG_DIR`** is set to `/home/dev/.config/gh` in the container so the mounted gh auth is actually picked up.
+- **`GH_TOKEN`** is passed via `docker run -e` only when `gh auth token` returns one on the host (the token lives in the Windows credential manager and isn't otherwise readable from the container).
+- `:ro` mounts (gh auth, skills, gitconfig) are bind-mounted read-only.
+- The project dir is mounted read-write at `/workspace` and set as the working directory.
 
 ### Automatic Skill Symlink Fix
 
@@ -156,14 +195,29 @@ When skills are installed on the host via WSL, their symlinks may point to paths
 
 ### Running without Docker (Local Mode)
 
-If Docker is not available or the sandbox fails to start, the configuration falls back gracefully — the 2×2 grid is still created, but AI agents run directly on the host:
+There are **two distinct fallback paths** in `.wezterm.lua`, depending on *why* the sandbox isn't used:
+
+**A. Docker unavailable / container failed to start** (project dir given, `sandbox.ps1` returned nothing):
 
 ```
 Pane 1: Claude (host)
 Pane 2: Copilot (host)
-Pane 3: Claude via WSL
+Pane 3: Plain local shell
 Pane 4: PowerShell
 ```
+
+The 2×2 grid is still created, but AI agents run directly on the host — pane 3 is a plain shell (no WSL Claude in this path).
+
+**B. Launching from your home directory** (no project dir detected — `cwd` is `%USERPROFILE%`):
+
+```
+Pane 1: Claude (host)
+Pane 2: Copilot (host)
+Pane 3: Claude via WSL (Ubuntu)
+Pane 4: PowerShell
+```
+
+Only path **B** starts the dedicated WSL Claude pane. In both paths nothing is containerized, and the Docker sandbox isn't started at all.
 
 ### Workspace Save & Restore
 
